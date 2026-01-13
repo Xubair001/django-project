@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.users.models import User
+from apps.users.permissions import CanDeleteOwnAccount, IsOwnerOrAdmin
 from apps.users.serializers import (
     UserCreateSerializer,
     UserDetailSerializer,
@@ -18,8 +19,7 @@ class UserViewSet(viewsets.ModelViewSet):
     Thin controller layer that delegates to UserService for business logic.
     """
 
-    queryset = User.objects.all()
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
     filterset_fields = ["is_active", "is_verified"]
     search_fields = ["username", "email", "first_name", "last_name"]
     ordering_fields = ["created_at", "username"]
@@ -57,6 +57,10 @@ class UserViewSet(viewsets.ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         """Retrieve a specific user via service layer."""
         user = self.service.get_user_by_id(pk=kwargs.get("pk"))
+
+        # Check object-level permissions
+        self.check_object_permissions(request, user)
+
         serializer = UserDetailSerializer(user)
 
         logger.info(
@@ -64,6 +68,14 @@ class UserViewSet(viewsets.ModelViewSet):
             extra={"requester_id": request.user.id},
         )
         return Response(serializer.data)
+
+    def get_queryset(self):
+        """Filter queryset based on user permissions."""
+        queryset = User.objects.all()
+        # Non-admin users can only see their own profile
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(id=self.request.user.id)
+        return queryset
 
     def list(self, request, *args, **kwargs):
         """List all users."""
@@ -73,6 +85,11 @@ class UserViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         """Update a user via service layer."""
         user_id = kwargs.get("pk")
+        user = self.service.get_user_by_id(pk=user_id)
+
+        # Check object-level permissions
+        self.check_object_permissions(request, user)
+
         user = self.service.update_user(user_id, request.data)
         serializer = UserDetailSerializer(user)
 
@@ -82,6 +99,11 @@ class UserViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         """Delete a user via service layer."""
         user_id = kwargs.get("pk")
+        user = self.service.get_user_by_id(pk=user_id)
+
+        # Check object-level permissions
+        self.check_object_permissions(request, user)
+
         self.service.delete_user(user_id)
 
         logger.info(f"User deleted: {user_id}")

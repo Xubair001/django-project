@@ -1,5 +1,8 @@
 from typing import Any, Dict, Optional
 
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+
 from apps.users.models import User
 from apps.users.repositories import UserRepository
 from core.exceptions import (
@@ -63,17 +66,32 @@ class UserService:
                 details={"field": "username"},
             )
 
-        # Validate password
+        # Validate password using Django's validators
         password = user_data.get("password", "")
-        if not password or len(password) < 8:
+        if not password:
             raise ValidationException(
-                message="Password must be at least 8 characters",
+                message="Password is required",
                 details={"field": "password"},
+            )
+
+        try:
+            # Use Django's built-in password validators
+            validate_password(password)
+        except DjangoValidationError as e:
+            raise ValidationException(
+                message="Password validation failed",
+                details={"field": "password", "errors": list(e.messages)},
             )
 
         try:
             user = UserRepository.create(user_data)
             logger.info(f"User registered successfully: {user.email}")
+
+            # Send welcome email asynchronously
+            from apps.users.tasks import send_welcome_email
+
+            send_welcome_email.delay(user.id)
+
             return user
         except Exception as e:
             logger.exception(f"Failed to register user: {str(e)}")
